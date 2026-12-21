@@ -1,32 +1,46 @@
 # AxelChat API
 
-The AxelChat API provides the ability to integrate third-party software with AxelChat, for example to read messages and viewer information. There are currently three ways to read data from AxelChat: `HTTP requests`, `WebSocket` and `Output to files`
+Use HTTP to query or control AxelChat and WebSocket to receive live updates. Legacy integrations can also read files from the output directory.
 
 ## HTTP requests
 
-AxelChat can work as a HTTP server. Using HTTP requests, you can receive various data or control the work of AxelChat. For ease of API testing, use Postman or similar applications. Here is a list of HTTP requests supported by the latest version of AxelChat:
-* GET `http://127.0.0.1:8356/api/v1/set-visibility?main=0` - hide main window AxelChat
-* GET `http://127.0.0.1:8356/api/v1/set-visibility?main=1` - show main window AxelChat
-* GET `http://127.0.0.1:8356/api/v1/app` - get information about AxelChat version
-* GET `http://127.0.0.1:8356/api/v1/messages?count=100` - get list of last 100 messages
-* GET `http://127.0.0.1:8356/api/v1/selected-messages` - get list of selected messages
-* GET `http://127.0.0.1:8356/api/v1/state` - get information about the status of connected platforms, including information about the number of viewers and more
-* GET `http://127.0.0.1:8356/api/v1/chat/clear` - (since 0.40.5) clear chat
-* POST `http://127.0.0.1:8356/api/v1/receive-events` - (since 0.44.0) allows adding new messages to AxelChat and modifying or deleting (since 0.47.6) existing ones. This endpoint can be used both for sending test events and for integration with a third-party program that receives data from a platform that is not natively supported in AxelChat, or for displaying any other messages. The request body must contain an array of objects. Each object is an event, such as a message event. Please keep some points in mind:
-	- Support for deleting messages was introduced only in version 0.47.6.
-  	- It is not necessary to specify all fields in the object
- 	- If you don't specify an event ID or message author ID, AxelChat will generate them automatically
-  	- It is recommended to additionally specify the platform ID at the beginning of the author ID to avoid identifier conflicts. For message IDs, it is also recommended to add the author ID at the beginning
- 	- If you send two messages with the same ID, the second message will be ignored. However, if the `edited` field or `markedAsDeleted` field (since 0.47.6) in the second message is `true`, the first message will be overwritten or deleted by the second message, and a corresponding note will be added indicating that the message has been edited
-  - The `serviceId` field contains the text ID of the platform from which this event was received. If the event was received from a platform AxelChat doesn't know anything about, you can create your own ID. In this case, it is recommended to also specify the URL to the platform's icon in the `serviceBadge` field. A list of known AxelChat platform IDs can be found below in this documentation.
-  - If this request is successfully processed, AxelChat will return information about how the event was handled (the IDs of the messages that were added, updated, or deleted). A sample response is below.
-  - Support for the `reply` field was introduced in version 0.47.6. The fields of this object are optional, although it is recommended to specify them if possible.
-  - Starting with version 0.48.1, you can send a JSON object representing a single message. Previously, it was only possible to send an array of JSON objects, even if you needed to transmit just one message.
+The default base URL is `http://127.0.0.1:8356`. Use the port shown in **Settings → For developers** if it differs.
 
-An example of two new message events:
+| Method | Path | Result |
+| --- | --- | --- |
+| GET | `/api/v1/app` | Application name and version, e.g. `{"app":{"name":"AxelChat","version":"0.50.1"}}` |
+| GET | `/api/v1/state` | Connection states and viewer counts, as in `STATES_CHANGED.data` below |
+| GET | `/api/v1/messages?count=100` | Array of up to 100 recent messages. The default is 30. A non-integer or non-positive count returns `400`. |
+| GET | `/api/v1/selected-messages` | Array of currently selected messages |
+| GET | `/api/v1/set-visibility?main=0` | Hide the main window. Use `main=1` to show it. |
+| GET | `/api/v1/chat/main/message/<messageId>` | Show and highlight a message in the main chat |
+| GET | `/api/v1/chat/clear` | Clear the chat (since 0.40.5) |
+| POST | `/api/v1/receive-events` | Add, edit or delete messages in AxelChat |
+
+### Navigate to a message
+
+Both `GET /chat/main/message/<messageId>` and `GET /api/v1/chat/main/message/<messageId>` accept the message `id` returned by AxelChat. Currently the only chat ID is `main`. Percent-encode the UTF-8 ID as a single path segment. For example, use `http://127.0.0.1:8356/chat/main/message/demo%2F1` for `demo/1`.
+
+AxelChat restores the main window from the tray or minimized state, scrolls to the message and flashes its background for three seconds. An empty `200` response means the request was accepted. If the message is hidden, deleted or missing from history, the window and scroll position stay unchanged. An unknown chat or invalid message path returns `404`. An unsupported method returns `405`.
+
+Use HTTP from browsers and scripts. AxelChat handles `axelchat://chat/main/message/…` internally for message links. It does not register a system-wide URL handler or expose arbitrary API commands through this scheme.
+
+### Receive events
+
+Send JSON to `POST /api/v1/receive-events` as an array of message objects (since 0.44.0) or a single object (since 0.48.1). This adds messages to AxelChat locally. It does not publish them to the source platform.
+
+* AxelChat generates missing IDs. Supply a unique message `id` to reference it later. AxelChat derives the returned `author.id` from the platform and author information. Use `author.page` for the profile URL on input and `author.pageUrl` on output.
+* Set `author.serviceId` to a [known platform ID](#list-of-known-axelchat-platform-ids). Unrecognized IDs map to `unknown`. You can provide an icon URL in `author.serviceBadge`.
+* A duplicate message ID is normally ignored. To edit an existing message, send the same ID with `"edited": true` and the replacement `contents`. A nonempty `link` also updates the original message link. To delete it, send the ID with `"markedAsDeleted": true` (editing and deletion since 0.47.6).
+* The response groups message IDs by outcome. A deletion can appear in `updatedMessages` if AxelChat marks the message as deleted, or in `removedMessages` if it removes it from storage. The latter can also include messages evicted from history.
+* For a reply, include the optional `reply` object described [below](#message-content-and-replies).
+
+This request adds two messages.
+
 ```JSON
 [
     {
+        "id": "demo/1",
         "contents": [
             {
                 "data": {
@@ -38,7 +52,7 @@ An example of two new message events:
     },
     {
         "author": {
-            "id": "twitch_15VIhcy2f6qvy6eKaI79d",
+            "id": "goose-15",
             "name": "Goose Doe",
             "serviceId": "twitch",
             "visible": {
@@ -73,7 +87,7 @@ An example of two new message events:
                 }
             ]
         },
-        "id": "twitch_15VIhcy2f6qvy6eKaI79d_15VIhcy2f6qvy6eKaI79_9BPXd1Q75B65zHgnQppd7Mjg7m3G7Zv",
+        "id": "demo/2",
         "eventType": "Message",
         "edited": false,
         "deletedOnPlatform": false,
@@ -135,7 +149,8 @@ An example of two new message events:
                     "url": "https://icons8.com/icons/set/duck"
                 },
                 "style": {
-                    "font-style": "italic"
+                    "font-style": "italic",
+                    "text-decoration": "none"
                 },
                 "type": "hyperlink"
             },
@@ -156,246 +171,190 @@ An example of two new message events:
 ]
 ```
 
-Response example:
+If both IDs are new and no messages are evicted, the response looks like this.
+
 ```JSON
 {
     "addedMessages": [
-        "twitch_15VIhcy2f6qvy6eKaI79_9BPXd1Q75B65zHgnQppd7Mjg7m3G7Zv"
+        "demo/1",
+        "demo/2"
     ],
     "ignoredMessages": [],
     "removedMessages": [],
     "updatedMessages": []
 }
 ```
-Note: The `ignoredMessages` field was added in version 0.48.1.
 
-An example of deleting one of the messages from the previous example (works since 0.47.6):
+The `ignoredMessages` field was added in version 0.48.1.
+
+To delete the second message, send the following request body.
+
 ```JSON
 [
     {
-        "id": "twitch_15VIhcy2f6qvy6eKaI79_9BPXd1Q75B65zHgnQppd7Mjg7m3G7Zv",
+        "id": "demo/2",
         "markedAsDeleted": true
     }
 ]
 ```
-  
+
+### Message content and replies
+
+HTTP message arrays and WebSocket `data.messages` use the same message format. `contents` holds the message body. Render the reply and the `edited` indicator separately. `contentsAsPlainText` provides a text representation. A message may also include a platform `link`, `truncated`, `multiline`, `raw` and `rawType`. Check `visible.public` for widgets and `visible.private` for the desktop chat.
+
+* Text and hyperlink items support `style["text-decoration"]`. Use `"underline"` or `"none"`, or omit the property to keep the default.
+* Resolve root-relative avatar, badge and image URLs such as `/resources?path=…` and `/media?url=…&sig=…` against the AxelChat HTTP server. Keep the query string intact. For images and HTML, `style` can also include `--image-scale` and `--image-brightness`.
+* `reply` (since 0.47.6) is `null` when there is no reply. On input, supply any available `name`, `userId`, `messageId` and `contents`. The quoted `contents` use the same item format as the message body. AxelChat falls back to `text` when there are no usable items.
+* On output, AxelChat adds `user` (or `null`), a styled `preview` array limited to 100 characters and a navigation `url`. Use `preview` when present, even if it is empty. For older versions, fall back to `contents` or `text`. AxelChat computes `preview` and `url` itself.
+
+This example shows selected fields of `reply` for an available message with ID `demo/1`.
+
+```JSON
+{
+    "name": "Bob",
+    "userId": null,
+    "user": null,
+    "messageId": "demo/1",
+    "text": "Simple message",
+    "contents": [{"type": "text", "data": {"text": "Simple message"}}],
+    "preview": [{"type": "text", "data": {"text": "Simple message"}}],
+    "url": "/chat/main/message/demo%2F1"
+}
+```
+
+In a widget served by AxelChat, call `fetch(reply.url)` when the user clicks ➦. The path is already encoded. If `reply.url` is missing or null, show the arrow without a link. A separate WebSocket URL does not change the HTTP origin used by `fetch`.
+
 ## WebSocket
 
-AxelChat can work as a WebSocket server. AxelChat web widgets use exactly this method of communication. The main advantage of this method is instant receipt of messages and various events by your software.
+Connect to the WebSocket URL under **Settings → For developers** (usually `ws://127.0.0.1:8356`). Since 0.47.6, clients can start reading immediately without sending a `HELLO` message.
 
-To connect to AxelChat using WebSocket, follow these steps:
+Each text message contains a JSON object with `type` and `data`. On connection, AxelChat sends `HELLO`, `SETTINGS_UPDATED`, `STATES_CHANGED` and `MESSAGES_SELECTED` in that order. If history is available, `NEW_MESSAGES_RECEIVED` follows with up to 30 recent messages. Use message IDs to avoid duplicates after reconnecting.
 
-* Launch AxelChat
-* Open the section `Settings->Developers`. If the WebSocket server was successfully launched, the message "State: Ok" should be displayed
-* This section will display the URL for connecting to AxelChat via WebSocket, usually `ws://127.0.0.1:8356`. Connect your WebSocket client using this link. See the documentation for your programming language or use the appropriate libraries
-* If the connection is successful, a new client will be displayed in the `Developers` section
-* (DEPRECATED since 0.47.6) Immediately after connecting, your software should send a message in this format to provide AxelChat with information about your client:
+### `HELLO`
+
 ```JSON
 {
+    "type": "HELLO",
     "data": {
-        "client": {
-            "name": "<Name of your client>",
-            "version": "<Your client version>"
-            "type": "MAIN_WEBSOCKETCLIENT",
-        },
-        "info": {
-            "name": "<Additional client name>",
-            "type": "GENERIC"
-        }
-    },
-    "type": "HELLO"
-}
-```
-(DEPRECATED since 0.47.6) If you do not send this message within a few seconds, or send another message, the connection will be automatically terminated.
-
-* Next, AxelChat will send a message in the format (since 0.47.6):
-```JSON
-{
-	"data": {
-		"app": {
-			"locale": "en-US",
-			"name": "AxelChat",
-			"version": "0.47.6"
-		},
-		"client": {
-			"address": "127.0.0.1",
-			"executablePath": "<path-to-executable>",
-			"executableVersion": "<executable-version>",
-			"local": true,
-			"pid": 12345,
-			"port": 54321
-		},
-		"services": [...]
-	},
-	"type": "HELLO"
+        "app": {"name": "AxelChat", "version": "0.50.1", "locale": "en-US"},
+        "client": {"address": "127.0.0.1", "port": 54321, "local": true},
+        "services": [
+            {
+                "type_id": "youtube",
+                "instance_id": "youtube_2",
+                "name": "YouTube",
+                "icon": "/resources?path=qrc:/resources/images/youtube-icon.svg"
+            }
+        ]
+    }
 }
 ```
 
-* Before 0.47.6 this message looks like this:
-```JSON
-{
-    "data": {
-        "app_name": "AxelChat",
-        "app_version": "0.37.3",
-        "client_uuid": "{xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}",
-        "services": [...]
-	},
-	"type": "HELLO"
-}
-```
-The `services` field will display the client ID, which is assigned to the client by AxelChat.
+`client` describes the connecting client. Local clients may also have `pid`, `executablePath` and `executableVersion`. `services` lists configured connections. Multiple connections can share a platform `type_id`. Use `instance_id` to identify each connection.
 
-The `services` field stores information about the services currently supported by AxelChat.
+Before 0.47.6, `HELLO.data` used `app_name`, `app_version` and `client_uuid` instead of the current `app` and `client` objects.
 
-Next, AxelChat will send other messages (see below).
+### `STATES_CHANGED`
 
-### `SERVER_ALIVE` - (since 0.47.6) The server reports that it is active
-If the server fails to send this message for an extended period, it indicates that the server has shut down, frozen, or that the connection to the server has been severed. Message example:
-```JSON
-{
-    "data": null,
-    "type": "SERVER_ALIVE"
-}
-```
-
-### `STATES_CHANGED` - Information about the status of services:
+`GET /api/v1/state` returns the inner `data` object directly. The `connection_state` values are `not_connected`, `connecting`, `waiting_for_live` and `connected`. A count of `-1` means the count is unknown.
 
 ```JSON
 {
+    "type": "STATES_CHANGED",
     "data": {
         "services": [
             {
-                "connection_state": "connecting",
-                "enabled": true,
                 "type_id": "youtube",
-				"icon": "/resources?path=qrc:/resources/images/youtube-icon.svg",
+                "instance_id": "youtube_2",
+                "connection_state": "connected",
+                "enabled": true,
+                "icon": "/resources?path=qrc:/resources/images/youtube-icon.svg",
                 "viewers": 11,
-				"viewersCounterEnabled": true,
-				"followers": -1
-            },
-            {
-                "connection_state": "not_connected",
-                "enabled": false,
-                "type_id": "twitch",
-				"icon": "/resources?path=qrc:/resources/images/twitch-icon.svg",
-                "viewers": 13,
-				"viewersCounterEnabled": true,
-				"followers": 123
+                "viewersCounterEnabled": true,
+                "followers": -1
             }
         ],
-        "viewers": 24
-    },
-    "type": "STATES_CHANGED"
+        "viewers": 11
+    }
 }
 ```
 
-### `NEW_MESSAGES_RECEIVED`, `MESSAGES_CHANGED` - New messages received or changed existing messages:
+### Message events
+
+The following events share the `data.messages` array. This example shows a subset of the fields.
 
 ```JSON
 {
+    "type": "NEW_MESSAGES_RECEIVED",
     "data": {
         "messages": [
             {
-                "author": {
-                    "avatar": "<avatar_url>",
-                    "color": "",
-                    "customBackgroundColor": "",
-                    "id": "<user_id>",
-                    "leftBadges": [],
-                    "name": "Alex",
-                    "pageUrl": "<user_page_url>",
-                    "rightBadges": [],
-                    "serviceId": "youtube"
-                },
-                "contents": [
-                    {
-                        "data": {
-                            "text": "Hello, I'm Axel"
-                        },
-                        "type": "text"
-                    }
-                ],
-                "customAuthorAvatarUrl": "",
-                "customAuthorName": "",
-				"deleted": false,
-                "destination": [],
-                "bodyStyle": {},
-                "id": "<message_id>",
-                "publishedAt": "2024-08-04T16:18:02.954",
-                "receivedAt": "2024-08-04T16:19:18.548",
-                "extra": {}
-            },
-            {
-                "author": {
-                    "avatar": "<avatar_url>",
-                    "color": "",
-                    "customBackgroundColor": "",
-                    "id": "<user_id>",
-                    "leftBadges": [],
-                    "name": "Inn",
-                    "pageUrl": "<user_page_url>",
-                    "rightBadges": [],
-                    "serviceId": "youtube"
-                },
-                "contents": [
-                    {
-                        "data": {
-                            "text": "See this image "
-                        },
-                        "type": "text"
-                    },
-                    {
-                        "data": {
-                            "url": "https://fonts.gstatic.com/s/e/notoemoji/15.1/1f44c_1f3fc/72.png"
-                        },
-                        "type": "image"
-                    }
-                ],
-                "customAuthorAvatarUrl": "",
-                "customAuthorName": "",
-				"deleted": false,
-                "destination": [],
-                "bodyStyle": {},
-                "id": "<message_id>",
-                "publishedAt": "2024-08-04T16:18:04.069",
-                "receivedAt": "2024-08-04T16:19:18.548",
-                "extra": {}
+                "id": "demo/1",
+                "author": {"id": "youtube_123", "name": "Bob", "serviceId": "youtube"},
+                "contents": [{"type": "text", "data": {"text": "Simple message"}}],
+                "contentsAsPlainText": "Simple message",
+                "edited": false,
+                "markedAsDeleted": false,
+                "deletedOnPlatform": false,
+                "truncated": false,
+                "visible": {"private": true, "public": true},
+                "reply": null
             }
         ]
-    },
-    "type": "NEW_MESSAGES_RECEIVED"
+    }
 }
 ```
 
-### `CLEAR_MESSAGES` - Cleared all messages
+| Type | How to handle it |
+| --- | --- |
+| `NEW_MESSAGES_RECEIVED` | Add the messages to the chat. |
+| `MESSAGES_CHANGED` | Update existing messages by `id`. Check `markedAsDeleted` for messages retained after deletion. |
+| `MESSAGES_REMOVED` | Remove the listed messages by `id`. Each entry is a message object. |
+| `MESSAGES_SELECTED` | Replace the current selection with this list. An empty array clears the selection. |
+| `CLEAR_MESSAGES` | Clear the chat. This event has `data: null`. |
+
+### Other server events
+
+* `USER_UPDATED` contains the updated user in `data.user`.
+* `SETTINGS_UPDATED` contains `data.settings.locale`, `data.settings.chat` and `data.settings.widgets`. The widget message setting `hideTimeout` is in milliseconds. Zero disables automatic hiding.
+* `NEED_RELOAD` asks a widget to reload. Its `data` is `null`.
+* `SERVER_ALIVE` (since 0.47.6) is sent every five seconds with `data: null`, alongside a WebSocket ping. Clients can also send `{"type":"PING"}` to receive `{"type":"PONG","data":null}`.
+
+### Open user information
+
+To open a user's details in AxelChat, send the `author.id` from a received message.
 
 ```JSON
 {
-    "data": null,
-    "type": "CLEAR_MESSAGES"
+    "type": "SHOW_USER_INFO_REQUESTED",
+    "data": {"userId": "youtube_123"}
 }
 ```
 
 ### Notification of changes
 
-New message types may appear in future updates of AxelChat. Also, existing message types may be changed, usually by adding new data to the message object. Stay tuned for updates
+Ignore unrecognized fields and event types so that your client can work with newer versions of AxelChat.
 
 ## Output to files
 
-This method is considered obsolete and may no longer be supported in the future.
-
-To connect to AxelChat using file reading, follow these steps:
-
-* Launch AxelChat
-* In the section `Settings->Output to files` enable output to ini-files
-* The specified folder will store files that contain various information from AxelChat. These files periodically update their contents and your software must periodically read and parse these files to receive up-to-date information from AxelChat
+File output is a legacy integration option. Enable **Settings → Output to files → Enable Output to ini-file** and monitor the configured directory for changes. The application writes overall state to `state.ini` and connection state to `services/<instance_id>/state.ini`.
 
 ## List of known AxelChat platform IDs
-This list is current as of version 0.44.0
+
+AxelChat 0.50.1 recognizes the following `author.serviceId` values. This list includes internal IDs such as `software`, `mcp` and `unknown`. To discover the connections configured in a running instance, read `services[].type_id` from `GET /api/v1/state`.
+
 ```JSON
-["bigolive", "boosty", "chzzk", "discord", "dlive", "donatepayeu", "donatepayru", "donatestream", "donationalerts", "facebook", "goodgame", "kick", "livacha", "loco", "memealerts", "nekolive", "niconico", "nimotv", "nuum", "odysee", "ok", "parti", "picarto", "rumble", "rutube", "software", "soopglobal", "soopkorea", "steam", "streamelements", "streamlabs", "telegram", "tiktok", "trovo", "twitch", "unknown", "vaughnlive", "vimm", "vkvideo", "vkvideolive", "xcom", "youtube", "youtubeshorts"]
+[
+    "beam", "bigolive", "bilibili", "blazestream", "boosty", "casta",
+    "chzzk", "discord", "donatehelper", "donatepayeu", "donatepayru", "donatestream",
+    "donatex", "donationalerts", "donatty", "facebook", "fc2", "goodgame",
+    "gosh", "huyalive", "ihaqdonate", "instagram", "kick", "livacha",
+    "loco", "mcp", "memealerts", "mixcloud", "nekolive", "niconico",
+    "nimotv", "obs", "odysee", "ok", "parti", "patreon",
+    "picarto", "piczel", "prime", "rumble", "rutube", "software",
+    "soop", "starvios", "steam", "streamelements", "streamlabs", "streamspace",
+    "tach", "telegram", "tiktok", "twitch", "unknown",
+    "vaughnlive", "velora", "vkvideo", "vkvideolive", "vpzone", "wtv",
+    "xcom", "youtube", "youtubeshorts"
+]
 ```
-You can find the most up-to-date list of platforms for your version this way:
-1. Enable `Output to a files` (`Settings`->`Output to a files`)
-2. Click `Show in Explorer`
-3. In the folder that opens, open the folder `services`. This folder will list folders whose names correspond to the IDs of known AxelChat platforms except for IDs `software` and `unknown`
