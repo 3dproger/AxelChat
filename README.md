@@ -132,6 +132,8 @@ Latest version with Windows 7/8/8.1 support: [0.41.2](https://github.com/3dproge
 - [x] Piczel.tv
 - [x] Starvios
 - [x] Casta.is
+- [x] Altstream.online
+- [x] l2.games
 - [x] **You can also suggest other platforms [here](https://docs.google.com/forms/d/e/1FAIpQLSeWahZ2AiyrPNtoF7LLrs3hO4ylYJmth4PmNvjSGsDxiwuwZg/viewform) or [here](https://github.com/3dproger/AxelChat/issues)**
 
 # FAQ
