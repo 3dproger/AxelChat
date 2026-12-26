@@ -55,6 +55,7 @@ Latest version with Windows 7/8/8.1 support: [0.41.2](https://github.com/3dproge
 
 # Key Features
 - [x] Supported on Windows, Linux, and macOS, as well as mobile (and other) devices via web widgets
+- [x] Localized UI (15+ languages and growing)
 - [x] Display messages from multiple streaming platforms at once
 - [x] Display avatars of participants of chat
 - [x] Displaying the number of viewers both total and for individual platforms
